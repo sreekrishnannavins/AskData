@@ -1,0 +1,123 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AskData</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;color:#1d1d1f;background:#f5f5f7}
+header{display:flex;justify-content:space-between;align-items:center;padding:18px 32px}
+header b{font-size:20px;letter-spacing:-.02em}
+main{max-width:1080px;margin:auto;padding:0 20px 60px}
+.intro{text-align:center;padding:60px 0}
+h1{font-size:clamp(44px,7vw,76px);line-height:1.05;letter-spacing:-.04em}
+.intro p{color:#6e6e73;font-size:21px;margin:18px 0 34px}
+.card{background:#fff;border-radius:24px;padding:28px;margin-bottom:16px;box-shadow:0 2px 14px rgba(0,0,0,.04)}
+#drop{display:block;border:2px dashed #c7c7cc;cursor:pointer;padding:56px}
+#drop.over{border-color:#1d1d1f}
+button,select,input{font:inherit}
+button{border:0;border-radius:99px;padding:10px 22px;background:#1d1d1f;color:#fff;cursor:pointer}
+.chip{background:#f5f5f7;color:#1d1d1f;margin:10px 8px 0 0;font-size:14px}
+#app{display:none}
+.ask{display:flex;gap:8px;background:#f5f5f7;border-radius:99px;padding:7px}
+.ask input{flex:1;min-width:0;border:0;background:none;padding:0 18px;font-size:18px}
+.grid{display:grid;grid-template-columns:3fr 2fr;gap:16px}
+.grid .card{min-width:0}
+#answer{font-size:34px;line-height:1.2;letter-spacing:-.02em;font-weight:700;margin-bottom:20px}
+select{border:1px solid #d2d2d7;border-radius:10px;padding:6px 10px;margin:0 8px 18px 0;background:#fff}
+svg{width:100%;height:auto;font-size:13px}
+svg text{fill:#6e6e73}
+.switch{background:#f5f5f7;color:#1d1d1f;padding:6px 16px;font-size:14px}
+.switch.on{background:#1d1d1f;color:#fff}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:10px;border-bottom:1px solid #eee;white-space:nowrap}
+#error{color:#b42318;text-align:center;margin:12px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+</style>
+<header><b>AskData</b><label><input type="file" id="file" accept=".csv" hidden><span id="name">Your data stays on this computer</span></label></header>
+<main>
+  <div class="intro" id="intro">
+    <h1>Your spreadsheet,<br>answered.</h1>
+    <p>Drop in a CSV file and ask a question in plain English.</p>
+    <label class="card" id="drop" for="file"><b>Drop your CSV here</b><br>or click to choose a file</label>
+  </div>
+  <p id="error"></p>
+  <div id="app">
+    <div class="card">
+      <form class="ask" id="form"><input id="q" placeholder="Ask about your data" required><button>Ask</button></form>
+      <div id="chips"></div>
+    </div>
+    <div class="grid">
+      <div class="card"><div id="answer"></div><select id="group"></select><select id="value"></select> <button type="button" class="switch on" id="bar">Bar</button> <button type="button" class="switch" id="line">Line</button><div id="chart"></div></div>
+      <div class="card"><b id="info"></b><div class="scroll"><table id="table"></table></div><button class="chip" id="change">Choose another file</button></div>
+    </div>
+  </div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let file=null,points=[],type="bar";
+const short=n=>new Intl.NumberFormat("en",{notation:"compact",maximumFractionDigits:1}).format(n);
+function shape(parent,tag,attrs,text){const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
+  for(const k in attrs) e.setAttribute(k,attrs[k]); if(text!==undefined) e.textContent=text; parent.append(e); return e}
+function draw(){
+  $("chart").replaceChildren();
+  const svg=shape($("chart"),"svg",{viewBox:"0 0 600 340"});
+  const hi=Math.max(0,...points.map(p=>p.value)), lo=Math.min(0,...points.map(p=>p.value));
+  const span=hi-lo||1, y=v=>30+(hi-v)/span*250, step=530/(points.length||1), x=i=>60+step*i+step/2;
+  for(let i=0;i<=4;i++){const v=lo+span*i/4;
+    shape(svg,"line",{x1:60,x2:590,y1:y(v),y2:y(v),stroke:"#e5e5e7"});
+    shape(svg,"text",{x:50,y:y(v)+4,"text-anchor":"end"},short(v))}
+  if(type==="line") shape(svg,"polyline",{points:points.map((p,i)=>x(i)+","+y(p.value)).join(" "),fill:"none",stroke:"#1d1d1f","stroke-width":3});
+  points.forEach((p,i)=>{
+    const item=type==="bar"
+      ? shape(svg,"rect",{x:x(i)-Math.min(step*.6,70)/2,y:Math.min(y(p.value),y(0)),width:Math.min(step*.6,70),height:Math.abs(y(p.value)-y(0)),rx:5,fill:"#1d1d1f"})
+      : shape(svg,"circle",{cx:x(i),cy:y(p.value),r:6,fill:"#1d1d1f"});
+    shape(item,"title",{},p.name+": "+p.value.toLocaleString());
+    if(points.length<=8) shape(svg,"text",{x:x(i),y:Math.min(y(p.value),y(0))-10,"text-anchor":"middle"},short(p.value));
+    if(points.length<=10||i%Math.ceil(points.length/10)===0)
+      shape(svg,"text",{x:x(i),y:310,"text-anchor":"middle"},String(p.name).slice(0,10))});
+}
+function add(parent,tag,text){const e=document.createElement(tag);e.textContent=text??"";parent.append(e);return e}
+
+async function run(extra={}){
+  const body=new FormData();body.append("file",file);
+  for(const k in extra) body.append(k,extra[k]);
+  $("error").textContent="";
+  let r;
+  try{const res=await fetch("/api/data",{method:"POST",body});
+    if(res.status===413) throw new Error("The file is larger than 5 MB.");
+    r=await res.json()}
+  catch(e){$("error").textContent=e.message||"Server not reachable.";return}
+  if(r.error){$("error").textContent=r.error;return}
+  show(r);
+}
+function options(select,list,current){
+  select.replaceChildren();
+  list.forEach(x=>add(select,"option",x).selected=x===current)}
+function show(r){
+  $("intro").style.display="none";$("app").style.display="block";
+  $("name").textContent=file.name;
+  options($("group"),r.texts,r.group);options($("value"),r.numbers,r.value);
+  $("answer").textContent=r.answer||`${r.value} by ${r.group}`;
+  points=r.chart;draw();
+  $("info").textContent=`${r.rows} rows, ${r.columns.length} columns`;
+  const t=$("table");t.replaceChildren();
+  const head=add(t,"tr");r.columns.forEach(c=>add(head,"th",c));
+  r.preview.forEach(p=>{const tr=add(t,"tr");r.columns.forEach(c=>add(tr,"td",p[c]))});
+  $("chips").replaceChildren();
+  const g=r.texts[0],n=r.numbers[0];
+  [`Which ${g} has the highest ${n}?`,`Which ${g} has the lowest ${n}?`,`Average ${n} by ${g}`].forEach(q=>{
+    const b=add($("chips"),"button",q);b.type="button";b.className="chip";
+    b.onclick=()=>{$("q").value=q;run({question:q})}});
+}
+function load(f){if(f){file=f;$("q").value="";run()}}
+$("file").onchange=e=>{load(e.target.files[0]);e.target.value=""};
+$("change").onclick=()=>$("file").click();
+$("form").onsubmit=e=>{e.preventDefault();run({question:$("q").value})};
+$("group").onchange=$("value").onchange=()=>run({group:$("group").value,value:$("value").value});
+["bar","line"].forEach(t=>$(t).onclick=()=>{type=t;
+  $("bar").classList.toggle("on",t==="bar");$("line").classList.toggle("on",t==="line");draw()});
+const drop=$("drop");
+drop.ondragover=e=>{e.preventDefault();drop.classList.add("over")};
+drop.ondragleave=()=>drop.classList.remove("over");
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over");load(e.dataTransfer.files[0])};
+</script>

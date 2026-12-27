@@ -1,56 +1,77 @@
-import streamlit as st
+import json
+
 import pandas as pd
-import plotly.express as px
+from flask import Flask, jsonify, request, send_from_directory
+
 from model import predict_intent
 
-st.title("AskData")
-st.write("Upload a CSV file to see your data.")
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
-file = st.file_uploader("Choose a CSV file", type="csv")
 
-if file is not None:
-    data = pd.read_csv(file)
-    st.dataframe(data)
+def records(frame):
+    return json.loads(frame.to_json(orient="records"))
 
-    text_columns = list(data.select_dtypes(exclude="number").columns)
-    number_columns = list(data.select_dtypes(include="number").columns)
 
-    st.subheader("Make a chart")
-    x = st.selectbox("Group by", text_columns)
-    y = st.selectbox("Value to add up", number_columns)
+def read_file():
+    file = request.files["file"]
+    try:
+        return pd.read_csv(file)
+    except UnicodeDecodeError:
+        file.seek(0)
+        return pd.read_csv(file, encoding="latin-1")
 
-    if x and y:
-        totals = data.groupby(x, sort=False)[y].sum().reset_index()
-        st.plotly_chart(px.bar(totals, x=x, y=y), key="main_chart")
 
-    st.subheader("Ask a question")
-    question = st.text_input("Type your question and press Enter").lower()
+@app.get("/")
+def home():
+    return send_from_directory("web", "index.html")
+
+
+@app.post("/api/data")
+def data_route():
+    try:
+        data = read_file()
+    except Exception:
+        return jsonify(error="This file could not be read as a CSV.")
+    numbers = list(data.select_dtypes(include="number").columns)
+    texts = list(data.select_dtypes(exclude="number").columns)
+    if not numbers or not texts:
+        return jsonify(error="The file needs at least one text column and one number column.")
+
+    question = request.form.get("question", "").strip().lower()
+    group = request.form.get("group") or texts[0]
+    value = request.form.get("value") or numbers[0]
+    intent = "sum"
 
     if question:
-        group = next((c for c in text_columns if c.lower() in question), None)
-        value = next((c for c in number_columns if c.lower() in question), None)
+        group = next((c for c in texts if c.lower() in question), None)
+        if group is None:
+            return jsonify(error="Mention one of these columns: " + ", ".join(texts))
+        value = next((c for c in numbers if c.lower() in question), numbers[0])
+        intent = predict_intent(question)
+        if "average" in question:
+            intent = "mean"
+    if group not in texts or value not in numbers:
+        group, value = texts[0], numbers[0]
 
-        if group is None or not number_columns:
-            st.warning("Please mention a column name, like 'month' or 'product'.")
+    operation = "mean" if intent == "mean" else "sum"
+    result = data.groupby(group, sort=False)[value].agg(operation).dropna().reset_index()
+    result.columns = ["name", "value"]
+
+    answer = ""
+    if question and len(result):
+        if intent in ("highest", "lowest"):
+            pick = result.value.idxmax() if intent == "highest" else result.value.idxmin()
+            row = result.loc[pick]
+            answer = f"{row['name']} has the {intent} {value}: {row['value']:,.0f}"
         else:
-            if value is None:
-                value = number_columns[0]
+            word = "Average" if operation == "mean" else "Total"
+            answer = f"{word} {value} for each {group}"
 
-            intent = predict_intent(question)
-            st.caption(f"Model understood: {intent}. Using column: {value}")
+    return jsonify(rows=len(data), columns=list(data.columns), texts=texts, numbers=numbers,
+                   preview=records(data.head(8)), group=group, value=value,
+                   chart=records(result.head(30)), answer=answer)
 
-            operation = "sum"
-            if intent == "mean" or "average" in question:
-                operation = "mean"
 
-            result = data.groupby(group, sort=False)[value].agg(operation).reset_index()
-
-            if intent == "highest":
-                best = result.loc[result[value].idxmax()]
-                st.success(f"Highest: {best[group]} ({best[value]:.0f})")
-            elif intent == "lowest":
-                worst = result.loc[result[value].idxmin()]
-                st.success(f"Lowest: {worst[group]} ({worst[value]:.0f})")
-
-            st.dataframe(result)
-            st.plotly_chart(px.bar(result, x=group, y=value), key="ask_chart")
+if __name__ == "__main__":
+    app.run(port=5051)
